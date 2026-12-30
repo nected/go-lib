@@ -26,6 +26,18 @@ version-resolver:
     labels:
       - 'patch'
   default: patch
+# label PRs from their branch name, so they land in the right category above
+autolabeler:
+  - label: 'feature'
+    branch:
+      - '/^feat(ure)?\/.+/'
+  - label: 'fix'
+    branch:
+      - '/^(bug)?fix\/.+/'
+      - '/^hotfix\/.+/'
+  - label: 'chore'
+    branch:
+      - '/^chore\/.+/'
 template: |
   ## Changes
 

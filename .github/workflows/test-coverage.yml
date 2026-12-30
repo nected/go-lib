@@ -11,17 +11,23 @@ jobs:
   test:
     name: test
     runs-on: ubuntu-latest
+    # actions are pinned to commit SHAs: a tag can be moved to other code, a SHA can't
     steps:
       - name: checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # don't leave the token in .git/config for later steps; the badge
+          # upload uses git-token, not git credentials
+          persist-credentials: false
       - name: setup go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
 
+      # download only: `go get` can rewrite go.mod/go.sum in CI
       - name: Install dependencies
         run: |
-          go get -t -v ./...
+          go mod download
 
       - name: Test with coverage
         run: |
@@ -33,18 +39,20 @@ jobs:
 
       - name: Check test coverage
         id: coverage
-        uses: vladopajic/go-test-coverage@v2
+        # pinned: newer versions can reject config that older ones accepted
+        uses: vladopajic/go-test-coverage@ea9375dbb658d88563d407afcf2a02463c81edea # v2.23.1
         continue-on-error: true
         with:
           config: ./.github/.testcoverage.yml
-          git-token: ${{ github.ref_name == 'main' && secrets.GITHUB_TOKEN || '' }}
+          git-token: ${{ github.ref_name == 'main' && github.token || '' }}
           git-branch: badges
 
+      # fromJSON('') makes the whole template invalid, so skip when the
+      # coverage step failed before writing its report
       - name: Post coverage report to PR
-        if: github.event_name == 'pull_request'
-        uses: thollander/actions-comment-pull-request@v3
+        if: github.event_name == 'pull_request' && steps.coverage.outputs.report != ''
+        uses: thollander/actions-comment-pull-request@24bffb9b452ba05a4f3f77933840a6a841d1b32b # v3.0.1
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
           comment-tag: coverage-report
           message: |
             ## Test Coverage Report

@@ -119,14 +119,14 @@ func GetEncryptionKey(keyName string, version int) *KeyInfo {
 		return &keyInfo
 	}
 
+	// Copy the winning value: with the go 1.19 directive in go.mod the loop
+	// variable is shared across iterations, so &keyInfo would end up pointing
+	// at whichever key the (random) map order visited last.
 	var latestKeyInfo *KeyInfo
 	for _, keyInfo := range keyInfoVersionMap {
-		if latestKeyInfo == nil {
-			latestKeyInfo = &keyInfo
-		}
-
-		if keyInfo.GetVersion() > latestKeyInfo.GetVersion() {
-			latestKeyInfo = &keyInfo
+		if latestKeyInfo == nil || keyInfo.GetVersion() > latestKeyInfo.GetVersion() {
+			latest := keyInfo
+			latestKeyInfo = &latest
 		}
 	}
 	return latestKeyInfo
