@@ -33,7 +33,10 @@ func processStruct(val reflect.Value, structDefaultValues map[string]any) {
 // processField sets one value from its own `default` tag, then from dVal, the
 // value a parent's JSON default gives it (or a list item), which wins.
 func processField(field reflect.Value, dVal any, tag string) {
-	if !field.CanSet() {
+	// An embedded struct of an unexported type is not settable itself, but its
+	// exported fields are, so structs are always walked: processStruct only sets
+	// what CanSet allows. Anything else that is not settable is skipped.
+	if !field.CanSet() && field.Kind() != reflect.Struct {
 		return
 	}
 	switch field.Kind() {
