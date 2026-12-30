@@ -26,104 +26,175 @@ func processStruct(val reflect.Value, structDefaultValues map[string]any) {
 		structField := val.Type().Field(i)
 		tag := structField.Tag.Get(tagName)
 		dVal := structDefaultValues[strcase.ToLowerCamel(structField.Name)]
-		switch field.Kind() {
-		case reflect.String:
-			if tag != "" {
-				field.SetString(tag)
-			}
-			if dVal != nil {
-				switch actualDVal := dVal.(type) {
-				case string:
-					field.SetString(actualDVal)
-				}
-			}
-		case reflect.Bool:
-			if tag != "" {
-				field.SetBool(strings.ToLower(tag) == "true")
-			}
-			if dVal != nil {
-				switch actualDVal := dVal.(type) {
-				case bool:
-					field.SetBool(actualDVal)
-				}
-			}
+		processField(field, dVal, tag)
+	}
+}
 
-		case reflect.Int8, reflect.Int16, reflect.Int32, reflect.Uint:
-			if tag != "" {
-				field.SetInt(proccessInt64(tag))
+// processField sets one value from its own `default` tag, then from dVal, the
+// value a parent's JSON default gives it (or a list item), which wins.
+func processField(field reflect.Value, dVal any, tag string) {
+	if !field.CanSet() {
+		return
+	}
+	switch field.Kind() {
+	case reflect.String:
+		if tag != "" {
+			field.SetString(tag)
+		}
+		if dVal != nil {
+			switch actualDVal := dVal.(type) {
+			case string:
+				field.SetString(actualDVal)
 			}
-			if dVal != nil {
-				switch actualDVal := dVal.(type) {
-				case int8:
-					field.SetInt(int64(actualDVal))
-				case int16:
-					field.SetInt(int64(actualDVal))
-				case int32:
-					field.SetInt(int64(actualDVal))
-				case uint:
-					field.SetInt(int64(actualDVal))
-				}
+		}
+	case reflect.Bool:
+		if tag != "" {
+			field.SetBool(strings.ToLower(tag) == "true")
+		}
+		if dVal != nil {
+			switch actualDVal := dVal.(type) {
+			case bool:
+				field.SetBool(actualDVal)
 			}
+		}
 
-		case reflect.Int:
-			if tag != "" {
-				field.SetInt(proccessInt64(tag))
+	case reflect.Int8, reflect.Int16, reflect.Int32:
+		if tag != "" {
+			field.SetInt(proccessInt64(tag))
+		}
+		if dVal != nil {
+			switch actualDVal := dVal.(type) {
+			case int8:
+				field.SetInt(int64(actualDVal))
+			case int16:
+				field.SetInt(int64(actualDVal))
+			case int32:
+				field.SetInt(int64(actualDVal))
+			case float64:
+				field.SetInt(int64(actualDVal))
 			}
-			if dVal != nil {
-				switch actualDVal := dVal.(type) {
-				case int:
-					field.SetInt(int64(actualDVal))
-				case float64:
-					field.SetInt(int64(actualDVal))
-				}
-			}
+		}
 
-		case reflect.Int64:
-			if tag != "" {
-				field.SetInt(proccessInt64(tag))
-			}
-			if dVal != nil {
-				switch actualDVal := dVal.(type) {
-				case int:
-					field.SetInt(int64(actualDVal))
-				case int64:
-					field.SetInt(int64(actualDVal))
-				case float64:
-					field.SetInt(int64(actualDVal))
-				case string:
-					d, _ := time.ParseDuration(actualDVal)
-					field.SetInt(d.Nanoseconds())
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		if tag != "" {
+			field.SetUint(proccessUint64(tag))
+		}
+		if dVal != nil {
+			switch actualDVal := dVal.(type) {
+			case uint:
+				field.SetUint(uint64(actualDVal))
+			case uint8:
+				field.SetUint(uint64(actualDVal))
+			case uint16:
+				field.SetUint(uint64(actualDVal))
+			case uint32:
+				field.SetUint(uint64(actualDVal))
+			case uint64:
+				field.SetUint(actualDVal)
+			case float64:
+				if actualDVal >= 0 {
+					field.SetUint(uint64(actualDVal))
 				}
 			}
-		case reflect.Float64, reflect.Float32:
-			if tag != "" {
-				v, _ := strconv.ParseFloat(tag, 64)
-				field.SetFloat(v)
+		}
+
+	case reflect.Int:
+		if tag != "" {
+			field.SetInt(proccessInt64(tag))
+		}
+		if dVal != nil {
+			switch actualDVal := dVal.(type) {
+			case int:
+				field.SetInt(int64(actualDVal))
+			case float64:
+				field.SetInt(int64(actualDVal))
 			}
-			if dVal != nil {
-				switch actualDVal := dVal.(type) {
-				case float64:
-					field.SetFloat(actualDVal)
-				case float32:
-					field.SetFloat(float64(actualDVal))
-				}
+		}
+
+	case reflect.Int64:
+		if tag != "" {
+			field.SetInt(proccessInt64(tag))
+		}
+		if dVal != nil {
+			switch actualDVal := dVal.(type) {
+			case int:
+				field.SetInt(int64(actualDVal))
+			case int64:
+				field.SetInt(int64(actualDVal))
+			case float64:
+				field.SetInt(int64(actualDVal))
+			case string:
+				d, _ := time.ParseDuration(actualDVal)
+				field.SetInt(d.Nanoseconds())
 			}
-		case reflect.Struct:
-			dValue := make(map[string]any)
-			if tag != "" {
-				_ = json.Unmarshal([]byte(tag), &dValue)
+		}
+	case reflect.Float64, reflect.Float32:
+		if tag != "" {
+			v, _ := strconv.ParseFloat(tag, 64)
+			field.SetFloat(v)
+		}
+		if dVal != nil {
+			switch actualDVal := dVal.(type) {
+			case float64:
+				field.SetFloat(actualDVal)
+			case float32:
+				field.SetFloat(float64(actualDVal))
 			}
-			processStruct(field, dValue)
-		case reflect.Map, reflect.Slice:
-			// the tag holds JSON, e.g. `default:"{\"k\":\"v\"}"` or `default:"[\"a\",\"b\"]"`
-			if tag != "" {
-				setFromJSON(field, []byte(tag))
+		}
+	case reflect.Struct:
+		dValue := make(map[string]any)
+		if tag != "" {
+			_ = json.Unmarshal([]byte(tag), &dValue)
+		}
+		// a parent's JSON (or a list item) overrides keys of the struct's own tag
+		if m, ok := dVal.(map[string]any); ok {
+			for k, v := range m {
+				dValue[k] = v
 			}
-			if dVal != nil {
-				if b, err := json.Marshal(dVal); err == nil {
-					setFromJSON(field, b)
-				}
+		}
+		processStruct(field, dValue)
+	case reflect.Map:
+		// the tag holds JSON, e.g. `default:"{\"k\":\"v\"}"`
+		if tag != "" {
+			setFromJSON(field, []byte(tag))
+		}
+		if dVal != nil {
+			if b, err := json.Marshal(dVal); err == nil {
+				setFromJSON(field, b)
 			}
+		}
+	case reflect.Slice, reflect.Array:
+		// the tag holds a JSON list, e.g. `default:"[\"1s\",\"2m\"]"`. Items are
+		// set one by one like single fields, so durations can be strings and
+		// struct items get their own field defaults.
+		if tag != "" {
+			var items []any
+			if err := json.Unmarshal([]byte(tag), &items); err == nil {
+				processList(field, items)
+			}
+		}
+		if items, ok := dVal.([]any); ok {
+			processList(field, items)
+		}
+	}
+}
+
+// processList replaces a slice with one item per entry, or fills a fixed-size
+// array from the start (extra entries are dropped).
+func processList(field reflect.Value, items []any) {
+	if field.Kind() == reflect.Slice {
+		list := reflect.MakeSlice(field.Type(), len(items), len(items))
+		for i, item := range items {
+			processField(list.Index(i), item, "")
+		}
+		field.Set(list)
+		return
+	}
+	for i := 0; i < field.Len(); i++ {
+		elem := field.Index(i)
+		elem.Set(reflect.Zero(elem.Type()))
+		if i < len(items) {
+			processField(elem, items[i], "")
 		}
 	}
 }
@@ -147,5 +218,10 @@ func proccessInt64(tag string) int64 {
 		return d.Nanoseconds()
 	}
 	v, _ := strconv.ParseInt(tag, 10, 64)
+	return v
+}
+
+func proccessUint64(tag string) uint64 {
+	v, _ := strconv.ParseUint(tag, 10, 64)
 	return v
 }

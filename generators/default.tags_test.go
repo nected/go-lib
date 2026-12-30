@@ -117,8 +117,6 @@ func TestGenerateDefaults_NestedJSONOverrides(t *testing.T) {
 }
 
 // Covers Int8/Int16/Int32 tag parsing (numeric + duration strings).
-// NOTE: reflect.Uint is also routed through this case in the source but
-// field.SetInt panics on uint kinds — see TestGenerateDefaults_UintPanicsBug.
 func TestGenerateDefaults_SmallIntKindsFromTag(t *testing.T) {
 	type args struct {
 		I8  int8  `default:"12"`
@@ -137,16 +135,21 @@ func TestGenerateDefaults_SmallIntKindsFromTag(t *testing.T) {
 	assert.Equal(t, int32(2), a.I32Dur)
 }
 
-// Documents a latent source-code bug: reflect.Uint is grouped with signed
-// int kinds at default.tags.go:51, but field.SetInt panics on uint fields.
-// Remove this test and update the test above once the source is fixed to
-// route uint* kinds through field.SetUint.
-func TestGenerateDefaults_UintPanicsBug(t *testing.T) {
+// Unsigned kinds are set with SetUint (SetInt used to panic on them); a
+// negative or invalid tag falls back to zero.
+func TestGenerateDefaults_UintKindsFromTag(t *testing.T) {
 	type args struct {
-		U uint `default:"7"`
+		U   uint   `default:"7"`
+		U8  uint8  `default:"8"`
+		U16 uint16 `default:"16"`
+		U32 uint32 `default:"32"`
+		U64 uint64 `default:"64"`
+		Neg uint   `default:"-1"`
+		Bad uint   `default:"x"`
 	}
 	var a args
-	assert.Panics(t, func() { GenerateDefaults(&a) })
+	assert.NotPanics(t, func() { GenerateDefaults(&a) })
+	assert.Equal(t, args{U: 7, U8: 8, U16: 16, U32: 32, U64: 64}, a)
 }
 
 // Float32 tag-path coverage.
@@ -195,8 +198,6 @@ func TestGenerateDefaults_NonStruct(t *testing.T) {
 // uint, int, int64, float32). processStruct is package-private but reachable
 // from same-package tests.
 func TestProcessStruct_DirectDValTypes(t *testing.T) {
-	// Uint intentionally omitted — the source bug at default.tags.go:51 routes
-	// uint through SetInt which panics. See TestGenerateDefaults_UintPanicsBug.
 	type S struct {
 		I8  int8
 		I16 int16
@@ -204,6 +205,8 @@ func TestProcessStruct_DirectDValTypes(t *testing.T) {
 		I   int
 		I64 int64
 		F32 float32
+		U   uint
+		U64 uint64
 	}
 	s := S{}
 	val := reflect.ValueOf(&s).Elem()
@@ -214,8 +217,12 @@ func TestProcessStruct_DirectDValTypes(t *testing.T) {
 		"i":   int(5),
 		"i64": int64(6),
 		"f32": float32(7.5),
+		"u":   uint(8),
+		"u64": uint64(9),
 	}
 	processStruct(val, defaults)
+	assert.Equal(t, uint(8), s.U)
+	assert.Equal(t, uint64(9), s.U64)
 
 	assert.Equal(t, int8(1), s.I8)
 	assert.Equal(t, int16(2), s.I16)
@@ -289,4 +296,84 @@ func TestGenerateDefaultsMapAndSlice(t *testing.T) {
 	assert.Equal(t, []string{"a"}, got.Child.Hosts)
 	assert.Equal(t, map[string]string{"scope": "parent"}, got.Override.Params)
 	assert.Equal(t, []string{"p"}, got.Override.Hosts)
+}
+
+// List items are set one at a time like single fields: durations can be
+// strings, struct items get their own field defaults, and a parent's JSON
+// list replaces the child's.
+func TestGenerateDefaultsLists(t *testing.T) {
+	type Timeout struct {
+		Default time.Duration `default:"30s"`
+		Max     time.Duration `default:"60s"`
+	}
+	type Child struct {
+		Ports []int `default:"[1]"`
+	}
+	type args struct {
+		Ints      []int               `default:"[1,2,3]"`
+		Uints     []uint16            `default:"[4,5]"`
+		Durations []time.Duration     `default:"[\"1s\",\"2m\",1000000000]"`
+		Timeouts  []Timeout           `default:"[{\"max\":\"10s\"},{\"default\":\"10s\"}]"`
+		Maps      []map[string]string `default:"[{\"k\":\"v\"}]"`
+		Nested    [][]string          `default:"[[\"a\"],[\"b\",\"c\"]]"`
+		Fixed     [3]int              `default:"[7,8]"`
+		Short     [1]string           `default:"[\"x\",\"y\"]"`
+		Empty     []string            `default:"[]"`
+		Bad       []string            `default:"not-json"`
+		Child     Child
+		Override  Child `default:"{\"ports\":[8080,9090]}"`
+	}
+
+	got := args{Bad: []string{"keep"}}
+	assert.NotPanics(t, func() { GenerateDefaults(&got) })
+
+	assert.Equal(t, []int{1, 2, 3}, got.Ints)
+	assert.Equal(t, []uint16{4, 5}, got.Uints)
+	assert.Equal(t, []time.Duration{time.Second, 2 * time.Minute, time.Second}, got.Durations)
+	assert.Equal(t, []Timeout{
+		{Default: 30 * time.Second, Max: 10 * time.Second},
+		{Default: 10 * time.Second, Max: 60 * time.Second},
+	}, got.Timeouts)
+	assert.Equal(t, []map[string]string{{"k": "v"}}, got.Maps)
+	assert.Equal(t, [][]string{{"a"}, {"b", "c"}}, got.Nested)
+	assert.Equal(t, [3]int{7, 8, 0}, got.Fixed)
+	assert.Equal(t, [1]string{"x"}, got.Short)
+	assert.Equal(t, []string{}, got.Empty)
+	assert.Equal(t, []string{"keep"}, got.Bad)
+	assert.Equal(t, []int{1}, got.Child.Ports)
+	assert.Equal(t, []int{8080, 9090}, got.Override.Ports)
+}
+
+// A parent's JSON overrides fields of a struct nested two levels down, on top
+// of that struct's own tag.
+func TestGenerateDefaultsNestedStructOverride(t *testing.T) {
+	type Retry struct {
+		Attempts int           `default:"3"`
+		Wait     time.Duration `default:"1s"`
+	}
+	type Client struct {
+		Retry Retry `default:"{\"attempts\":5}"`
+	}
+	type args struct {
+		Plain    Client
+		Override Client `default:"{\"retry\":{\"wait\":\"2s\"}}"`
+	}
+	var a args
+	GenerateDefaults(&a)
+	assert.Equal(t, Retry{Attempts: 5, Wait: time.Second}, a.Plain.Retry)
+	assert.Equal(t, Retry{Attempts: 5, Wait: 2 * time.Second}, a.Override.Retry)
+}
+
+// Unexported fields can't be set and are skipped instead of panicking.
+func TestGenerateDefaultsSkipsUnexported(t *testing.T) {
+	type args struct {
+		Name  string `default:"x"`
+		inner string `default:"y"`
+		list  []int  `default:"[1]"`
+	}
+	var a args
+	assert.NotPanics(t, func() { GenerateDefaults(&a) })
+	assert.Equal(t, "x", a.Name)
+	assert.Empty(t, a.inner)
+	assert.Nil(t, a.list)
 }
