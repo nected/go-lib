@@ -377,3 +377,39 @@ func TestGenerateDefaultsSkipsUnexported(t *testing.T) {
 	assert.Empty(t, a.inner)
 	assert.Nil(t, a.list)
 }
+
+// Mirrors vidhaan's workflowTimeoutConfig, which embeds unexported structs:
+// their exported fields must still get defaults (regressed in v0.0.10).
+type embeddedTimeout struct {
+	Default time.Duration `json:"default" default:"30s"`
+	Max     time.Duration `json:"max" default:"60s"`
+}
+
+type embeddedInternal struct {
+	Connector  embeddedTimeout `default:"{\"default\":\"5m\",\"max\":\"10m\"}"`
+	Throttling embeddedTimeout `default:"{\"default\":\"2s\"}"`
+}
+
+type embeddedNodes struct {
+	SRNode embeddedTimeout `default:"{\"default\":\"10s\"}"`
+}
+
+func TestGenerateDefaultsEmbeddedUnexportedStruct(t *testing.T) {
+	type cfg struct {
+		embeddedInternal
+		embeddedNodes
+		Action embeddedTimeout `default:"{\"default\":\"60s\"}"`
+		hidden embeddedTimeout `default:"{\"default\":\"1s\"}"`
+	}
+	var c cfg
+	assert.NotPanics(t, func() { GenerateDefaults(&c) })
+
+	assert.Equal(t, 5*time.Minute, c.Connector.Default)
+	assert.Equal(t, 10*time.Minute, c.Connector.Max)
+	assert.Equal(t, 2*time.Second, c.Throttling.Default)
+	assert.Equal(t, 60*time.Second, c.Throttling.Max, "own field tag when the parent JSON leaves it out")
+	assert.Equal(t, 10*time.Second, c.SRNode.Default)
+	assert.Equal(t, 60*time.Second, c.Action.Default)
+	// a named unexported field stays untouched
+	assert.Zero(t, c.hidden.Default)
+}
