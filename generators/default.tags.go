@@ -114,8 +114,31 @@ func processStruct(val reflect.Value, structDefaultValues map[string]any) {
 				_ = json.Unmarshal([]byte(tag), &dValue)
 			}
 			processStruct(field, dValue)
+		case reflect.Map, reflect.Slice:
+			// the tag holds JSON, e.g. `default:"{\"k\":\"v\"}"` or `default:"[\"a\",\"b\"]"`
+			if tag != "" {
+				setFromJSON(field, []byte(tag))
+			}
+			if dVal != nil {
+				if b, err := json.Marshal(dVal); err == nil {
+					setFromJSON(field, b)
+				}
+			}
 		}
 	}
+}
+
+// setFromJSON decodes data into a fresh value of field's type and assigns it,
+// leaving the field untouched if the JSON doesn't fit that type.
+func setFromJSON(field reflect.Value, data []byte) {
+	if !field.CanSet() {
+		return
+	}
+	v := reflect.New(field.Type())
+	if err := json.Unmarshal(data, v.Interface()); err != nil {
+		return
+	}
+	field.Set(v.Elem())
 }
 
 func proccessInt64(tag string) int64 {

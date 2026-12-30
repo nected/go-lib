@@ -259,3 +259,34 @@ func TestProcessInt64(t *testing.T) {
 	assert.Equal(t, int64(42), proccessInt64("42"))
 	assert.Equal(t, int64(0), proccessInt64("garbage"))
 }
+
+// Verifies map and slice fields get their JSON `default` tag, a parent's JSON
+// tag overrides them, and invalid JSON leaves the field unchanged.
+func TestGenerateDefaultsMapAndSlice(t *testing.T) {
+	type Child struct {
+		Params map[string]string `default:"{\"scope\":\"child\"}"`
+		Hosts  []string          `default:"[\"a\"]"`
+	}
+	type args struct {
+		Params   map[string]string `default:"{\"user_scope\":\"read,write\"}"`
+		Any      map[string]any    `default:"{\"n\":1,\"ok\":true}"`
+		Hosts    []string          `default:"[\"h1\",\"h2\"]"`
+		Bad      map[string]string `default:"not-json"`
+		NoTag    map[string]string
+		Child    Child
+		Override Child `default:"{\"params\":{\"scope\":\"parent\"},\"hosts\":[\"p\"]}"`
+	}
+
+	got := args{Bad: map[string]string{"keep": "me"}, NoTag: map[string]string{"keep": "me"}}
+	GenerateDefaults(&got)
+
+	assert.Equal(t, map[string]string{"user_scope": "read,write"}, got.Params)
+	assert.Equal(t, map[string]any{"n": float64(1), "ok": true}, got.Any)
+	assert.Equal(t, []string{"h1", "h2"}, got.Hosts)
+	assert.Equal(t, map[string]string{"keep": "me"}, got.Bad)
+	assert.Equal(t, map[string]string{"keep": "me"}, got.NoTag)
+	assert.Equal(t, map[string]string{"scope": "child"}, got.Child.Params)
+	assert.Equal(t, []string{"a"}, got.Child.Hosts)
+	assert.Equal(t, map[string]string{"scope": "parent"}, got.Override.Params)
+	assert.Equal(t, []string{"p"}, got.Override.Hosts)
+}
